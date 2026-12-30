@@ -324,6 +324,7 @@ type Association struct {
 	minCwnd                   uint32 // Minimum congestion window
 	fastRtxWnd                uint32 // Send window for fast retransmit
 	cwndCAStep                uint32 // Step of congestion window increase at Congestion Avoidance
+	lossTolerance             lossTolerance
 
 	// RTX & Ack timer
 	rtoMgr     *rtoManager
@@ -450,6 +451,9 @@ type Config struct {
 	// Minimum retransmission timeout in milliseconds, set with WithRTOMin.
 	// Zero keeps the default of 1000 ms.
 	rtoMin float64
+
+	// Keep the congestion window on random loss, set with WithLossTolerance.
+	lossTolerance bool
 
 	// SNAP/sctp-init
 	snapConfig *snapConfig
@@ -659,6 +663,9 @@ func (c Config) applyServer(cfg *Config) error { //nolint:dupl,cyclop
 	if c.CwndCAStep != 0 {
 		cfg.CwndCAStep = c.CwndCAStep
 	}
+	if c.lossTolerance {
+		cfg.lossTolerance = true
+	}
 
 	cfg.rack = c.rack
 	cfg.interleaving = cloneInterleavingSettings(c.interleaving)
@@ -772,6 +779,9 @@ func (c Config) applyClient(cfg *Config) error { //nolint:dupl,cyclop
 	if c.CwndCAStep != 0 {
 		cfg.CwndCAStep = c.CwndCAStep
 	}
+	if c.lossTolerance {
+		cfg.lossTolerance = true
+	}
 
 	cfg.rack = c.rack
 	cfg.interleaving = cloneInterleavingSettings(c.interleaving)
@@ -850,6 +860,7 @@ func createAssociationFromConfigWithTsn(cfg *Config, tsn uint32) *Association {
 		minCwnd:                   cfg.MinCwnd,
 		fastRtxWnd:                cfg.FastRtxWnd,
 		cwndCAStep:                cfg.CwndCAStep,
+		lossTolerance:             newLossTolerance(cfg.lossTolerance),
 
 		myMaxNumOutboundStreams: math.MaxUint16,
 		myMaxNumInboundStreams:  math.MaxUint16,
@@ -1630,6 +1641,7 @@ func (a *Association) gatherOutboundFastRetransmissionPackets( //nolint:gocognit
 
 		// Update for retransmission
 		chunkPayload.retransmit = false
+		a.lossTolerance.onLost(chunkPayload)
 		chunkPayload.nSent++
 		chunkPayload.since = now
 		a.rackRemove(chunkPayload)
@@ -2384,6 +2396,7 @@ func (a *Association) restartAssociation(candidate restartCookie, init *chunkIni
 	a.ssthresh = a.RWND()
 	a.partialBytesAcked, a.fastRecoverExitPoint = 0, 0
 	a.inFastRecovery, a.fastRtxIgnoresCwnd = false, false
+	a.lossTolerance = newLossTolerance(a.lossTolerance.enabled)
 
 	a.rackHead, a.rackTail = nil, nil
 	a.rackReoWnd, a.rackMinRTT, a.rackKeepInflatedRecoveries = 0, 0, 0
@@ -3061,6 +3074,7 @@ func (a *Association) processSelectiveAck(selectiveAckChunk *chunkSelectiveAck) 
 			}
 
 			a.measureRTT(chunkPayload, now)
+			a.lossTolerance.onDelivered(chunkPayload, now)
 
 			// RFC 8985 (RACK) sec 5.2: RACK.segment is the most recently sent
 			// segment that has been delivered, including retransmissions.
@@ -3103,6 +3117,7 @@ func (a *Association) processSelectiveAck(selectiveAckChunk *chunkSelectiveAck) 
 				a.log.Tracef("[%s] tsn=%d has been sacked", a.name, chunkPayload.tsn)
 
 				a.measureRTT(chunkPayload, now)
+				a.lossTolerance.onDelivered(chunkPayload, now)
 
 				if chunkPayload.since.After(newestDeliveredSendTime) {
 					newestDeliveredSendTime = chunkPayload.since
@@ -3162,6 +3177,10 @@ func (a *Association) onCumulativeTSNAckPointAdvanced(totalBytesAcked int) {
 	}
 
 	// Update congestion control parameters
+	if a.lossTolerance.enabled && a.CWND() < a.ssthresh && !a.toleratesLoss() {
+		a.ssthresh = a.CWND() // a queue builds up, so end slow start before it overflows
+	}
+
 	if a.CWND() <= a.ssthresh { //nolint:nestif
 		// RFC 4960, sec 7.2.1.  Slow-Start
 		//   o  When cwnd is less than or equal to ssthresh, an SCTP endpoint MUST
@@ -3175,7 +3194,7 @@ func (a *Association) onCumulativeTSNAckPointAdvanced(totalBytesAcked int) {
 		//      outstanding DATA chunk(s) acknowledged, and 2) the destination's
 		//      path MTU.
 		if !a.inFastRecovery &&
-			a.pendingQueue.size() > 0 {
+			a.pendingQueue.size() > 0 && a.usesCWND(totalBytesAcked) {
 			a.setCWND(a.CWND() + min32(uint32(totalBytesAcked), a.CWND())) //nolint:gosec // G115
 			// a.cwnd += min32(uint32(totalBytesAcked), a.MTU()) // SCTP way (slow)
 			a.log.Tracef("[%s] updated cwnd=%d ssthresh=%d acked=%d (SS)",
@@ -3198,9 +3217,9 @@ func (a *Association) onCumulativeTSNAckPointAdvanced(totalBytesAcked int) {
 		//      of data outstanding (i.e., before arrival of the SACK, flight size
 		//      was greater than or equal to cwnd), increase cwnd by MTU, and
 		//      reset partial_bytes_acked to (partial_bytes_acked - cwnd).
-		if a.partialBytesAcked >= a.CWND() && a.pendingQueue.size() > 0 {
+		if a.partialBytesAcked >= a.CWND() && a.pendingQueue.size() > 0 && a.usesCWND(totalBytesAcked) {
 			a.partialBytesAcked -= a.CWND()
-			step := max(a.MTU(), a.cwndCAStep)
+			step := a.congestionAvoidanceStep()
 			a.setCWND(a.CWND() + step)
 			a.log.Tracef("[%s] updated cwnd=%d ssthresh=%d acked=%d (CA)",
 				a.name, a.CWND(), a.ssthresh, totalBytesAcked)
@@ -3254,13 +3273,17 @@ func (a *Association) processFastRetransmission( //nolint:gocognit
 			a.fastRtxIgnoresCwnd = true
 			// 6)  Mark the highest outstanding TSN as the Fast Recovery exit point.
 			a.fastRecoverExitPoint = a.myNextTSN - 1
-			a.ssthresh = max32(a.CWND()/2, 4*a.MTU())
-			a.setCWND(a.ssthresh)
-			a.partialBytesAcked = 0
+			if !a.toleratesLoss() {
+				a.reduceCWND()
+			}
 
 			a.log.Tracef("[%s] updated cwnd=%d ssthresh=%d inflight=%d (FR)",
 				a.name, a.CWND(), a.ssthresh, a.inflightQueue.getNumBytes())
 		}
+	}
+
+	if a.lossTolerance.heavyLoss() {
+		a.reduceCWND()
 	}
 
 	// Chunks marked by an earlier SACK may still be waiting for cwnd.
@@ -4422,6 +4445,7 @@ func (a *Association) getDataPacketsToRetransmit(budgetScaled *int64, consumed *
 		bytesToSend += len(chunkPayload.userData)
 
 		// Update for retransmission
+		a.lossTolerance.onLost(chunkPayload)
 		chunkPayload.nSent++
 		chunkPayload.since = currRtxTimestamp
 		a.rackRemove(chunkPayload)
@@ -4687,6 +4711,7 @@ func (a *Association) onRetransmissionTimeout(id int, nRtos uint) { //nolint:cyc
 
 		a.ssthresh = max32(a.CWND()/2, 4*a.MTU())
 		a.setCWND(a.MTU())
+		a.lossTolerance.onReduced(time.Now())
 		a.log.Tracef("[%s] updated cwnd=%d ssthresh=%d inflight=%d (RTO)",
 			a.name, a.CWND(), a.ssthresh, a.inflightQueue.getNumBytes())
 		// If not in Fast Recovery, enter Fast Recovery and mark the highest outstanding TSN as the Fast Recovery exit point.
@@ -5069,7 +5094,7 @@ func (a *Association) onRackAfterSACK( // nolint:gocognit,cyclop,gocyclo
 				continue
 			}
 
-			if chunk.retransmit || chunk.nSent > 1 {
+			if !a.lostRetransmission(chunk) && (chunk.retransmit || chunk.nSent > 1) {
 				// Either already scheduled for retransmit or not an original send:
 				// skip but keep in list in case it's still outstanding.
 				chunk = next

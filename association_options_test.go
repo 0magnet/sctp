@@ -210,6 +210,7 @@ func TestAssociationOptions_ClientAndServer(t *testing.T) {
 		WithMinCwnd(5000),
 		WithFastRtxWnd(6000),
 		WithCwndCAStep(7000),
+		WithLossTolerance(true),
 		WithBlockWrite(true),
 		WithEnableZeroChecksum(true),
 		WithEnableInterleaving(false),
@@ -243,6 +244,8 @@ func TestAssociationOptions_ClientAndServer(t *testing.T) {
 	assert.Equal(t, uint32(5000), aClient.minCwnd)
 	assert.Equal(t, uint32(6000), aClient.fastRtxWnd)
 	assert.Equal(t, uint32(7000), aClient.cwndCAStep)
+	assert.True(t, aClient.lossTolerance.enabled)
+	assert.True(t, aServer.lossTolerance.enabled)
 
 	assert.True(t, aClient.blockWrite)
 	assert.True(t, aServer.blockWrite)
