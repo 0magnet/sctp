@@ -16,6 +16,33 @@
 </p>
 <br>
 
+### The 0magnet fork
+
+This repository is a fork of [pion/sctp](https://github.com/pion/sctp). The branch `main` is the
+upstream code. The branch `0magnet` adds the option `WithLossTolerance` and has its own module path.
+An application has to turn on this option, which changes only the side that sends data.
+
+SCTP (Stream Control Transmission Protocol) carries the data channels of WebRTC. An SCTP sender
+allows only so many bytes on their way without an acknowledgement. This number of bytes has the name
+congestion window. Without the option the sender halves the congestion window after a loss. A mobile
+network loses some packets at random, so the congestion window stays small there, and the transfer is
+slow.
+
+With the option the sender looks for signs of congestion first. The round trip time is the time from
+sending a packet to its acknowledgement. The sender remembers the lowest round trip time of the last
+five minutes. The sender halves the congestion window after a loss if the round trip time is more
+than one and a half times the lowest one, and also at least 20 ms above it. Such a round trip time
+shows that packets wait in a queue. The sender also halves the congestion window if the network lost
+more than one packet in 20.
+
+In all other cases the sender keeps the congestion window. The congestion window grows by one eighth
+per round trip while no packets wait in a queue. It grows only if the sender uses at least three
+quarters of it. The network can also lose a packet that the sender has sent a second time. The sender
+finds this second loss from the acknowledgements of later packets, without the retransmission timer.
+
+A TCP transfer on the same line gets a smaller share than beside a sender without the option. The
+difference is largest on a line with a very short queue, which hardly changes the round trip time.
+
 ### Implemented
 - [RFC 6525](https://www.rfc-editor.org/rfc/rfc6525.html) — Stream Control Transmission Protocol (SCTP) Stream Reconfiguration
 - [RFC 3758](https://www.rfc-editor.org/rfc/rfc3758.html) — Stream Control Transmission Protocol (SCTP) Partial Reliability Extension
