@@ -30,10 +30,9 @@ slow.
 
 With the option the sender looks for signs of congestion first. The round trip time is the time from
 sending a packet to its acknowledgement. The sender remembers the lowest round trip time of the last
-five minutes. The sender halves the congestion window after a loss if the round trip time is more
-than one and a half times the lowest one, and also at least 20 ms above it. Such a round trip time
-shows that packets wait in a queue. The sender also halves the congestion window if the network lost
-more than one packet in 20.
+five minutes. A round trip time of more than one and a half times the lowest one, and at least 20 ms
+above it, shows that packets wait in a queue. The sender cuts the congestion window in half when it
+finds a loss and such a queue. A loss of more than one packet in 20 has the same effect.
 
 In all other cases the sender keeps the congestion window. The congestion window grows by one eighth
 per round trip while no packets wait in a queue. It grows only if the sender uses at least three
