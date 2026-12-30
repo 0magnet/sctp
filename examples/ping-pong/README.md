@@ -14,12 +14,12 @@ In this example, there are 2 types of peers: **ping** and **pong**.
 ### Run pong
 
 ```sh
-go run github.com/pion/sctp/examples/ping-pong/pong@latest
+go run github.com/0magnet/sctp/examples/ping-pong/pong@latest
 ```
 
 
 ### Run ping
 
 ```sh
-go run github.com/pion/sctp/examples/ping-pong/ping@latest
+go run github.com/0magnet/sctp/examples/ping-pong/ping@latest
 ```

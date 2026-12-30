@@ -1,4 +1,4 @@
-module github.com/pion/sctp
+module github.com/0magnet/sctp
 
 require (
 	github.com/pion/logging v0.2.4

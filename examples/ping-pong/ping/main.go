@@ -11,8 +11,8 @@ import (
 	"net"
 	"time"
 
+	"github.com/0magnet/sctp"
 	"github.com/pion/logging"
-	"github.com/pion/sctp"
 )
 
 func main() { //nolint:cyclop

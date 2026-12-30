@@ -2807,7 +2807,7 @@ func TestAssocUnreliable(t *testing.T) { //nolint:maintidx
 }
 
 // This test ensures that verification tag is set to 0 for all INIT packets.
-// A test for this PR https://github.com/pion/sctp/pull/341
+// A test for this PR https://github.com/0magnet/sctp/pull/341
 // We drop the first INIT ACK, and we expect the verification tag to be 0 on
 // retransmission.
 // maxRetransmits=N must allow N retransmissions: RFC 7496 Section 3.1 abandons
@@ -6908,7 +6908,7 @@ func TestAssociation_OpenStreamAfterClose(t *testing.T) {
 	require.ErrorIs(t, err, ErrAssociationClosed)
 }
 
-// https://github.com/pion/sctp/pull/350
+// https://github.com/0magnet/sctp/pull/350
 // may need to run with a high test count to reproduce if there
 // is ever a regression.
 func TestAssociation_OpenStreamAfterInternalClose(t *testing.T) {
@@ -8790,7 +8790,7 @@ func TestAssociationRestartRejectsStaleWriteWhileBlocked(t *testing.T) {
 	}
 }
 
-// https://github.com/pion/sctp/pull/531
+// https://github.com/0magnet/sctp/pull/531
 // A write racing Close must either fail or be queued before the stream's
 // reset. A write queued after the reset reaches the peer past senderLastTSN,
 // and the peer, which has already removed the stream, accepts it as a new
